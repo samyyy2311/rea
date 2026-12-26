@@ -582,6 +582,35 @@ it.skipIf(HOST_PLATFORM.platform === "win32")(
   },
 );
 
+it("rejects a non-existent cache directory via rejectResolvedDirectory without creating it when inputPath is absent", async () => {
+  const root = await realpath(
+    await createTestTempDirectory("rea-retain-pre-mkdir-"),
+  );
+  const targetDir = join(root, "s3cr3t-target");
+  await mkdir(targetDir, { recursive: true });
+  const linkDir = join(root, "alias");
+  await symlink(targetDir, linkDir, directoryLinkType);
+  const directory = join(linkDir, "nested", "evidence");
+  const rejected = await retainCliEvidence({
+    cacheKey: "f".repeat(64),
+    completeBytes: 10,
+    retention: { directory, capBytes: 1_000 },
+    rejectResolvedDirectory: (resolved) =>
+      resolved.includes("s3cr3t-target")
+        ? "Resolved cache directory is rejected."
+        : undefined,
+    write: async (path) => {
+      await writeFile(path, "z".repeat(10), { flag: "wx", mode: 0o600 });
+      return ok({ bytes: 10 });
+    },
+  });
+  expect(rejected).toEqual({
+    ok: false,
+    error: { reason: "Resolved cache directory is rejected." },
+  });
+  expect(await files(targetDir)).toEqual([]);
+});
+
 type FailureOutput = {
   readonly code: string;
   readonly message: string;
