@@ -2749,7 +2749,12 @@ it("keeps unreferenced blobs definite when the declared type is the same documen
   expect(report.findings).toContainEqual(
     expect.objectContaining({ kind: "unreferenced_blob", digest }),
   );
-  expect(blobRow(report, digest)?.referenced).toBe(false);
+  expect(blobRow(report, digest)).toMatchObject({
+    referenced: false,
+    media_type: null,
+    declared_size: null,
+    observed_size: Buffer.byteLength("stray"),
+  });
 });
 
 const declarationConflict = (admitted: string, digest: string) =>

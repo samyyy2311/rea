@@ -2115,7 +2115,7 @@ const inventoryOciImageLayout = async (
         digest,
         entry.path,
         null,
-        entry.declaredSize,
+        null,
         referenceGraphTruncated ? null : false,
         entry.kind === "symlink"
           ? "symlink"
