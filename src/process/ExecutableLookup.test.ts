@@ -81,3 +81,58 @@ it("reports an invalid Windows search extension before inspecting candidates", a
   ).toEqual({ status: "invalid-search-extension", extension: "EXE" });
   expect(stat).not.toHaveBeenCalled();
 });
+
+it("resolves PATHEXT for path-qualified Windows commands", async () => {
+  const stat = vi.fn(async (path: string) => {
+    if (
+      path !== "C:\\tools\\objdump.EXE" &&
+      path !== "C:\\work\\.venv\\Scripts\\python.EXE"
+    )
+      throw Object.assign(new Error(path), { code: "ENOENT" });
+    return { isFile: () => true } as Stats;
+  });
+  const access = vi.fn(async () => {});
+  expect(
+    await lookupExecutable(
+      "C:\\tools\\objdump",
+      () => {
+        throw new Error("unexpected cwd read");
+      },
+      { PATH: "D:\\other", PATHEXT: ".EXE" },
+      { platform: "win32", stat, access },
+    ),
+  ).toEqual({
+    status: "found",
+    path: "C:\\tools\\objdump.EXE",
+    selectedPath: "C:\\tools\\objdump.EXE",
+  });
+  expect(
+    await lookupExecutable(
+      ".venv\\Scripts\\python",
+      () => "C:\\work",
+      { PATH: "D:\\other", PATHEXT: ".EXE" },
+      { platform: "win32", stat, access },
+    ),
+  ).toEqual({
+    status: "found",
+    path: "C:\\work\\.venv\\Scripts\\python.EXE",
+    selectedPath: "C:\\work\\.venv\\Scripts\\python.EXE",
+  });
+});
+
+it("uses target platform semantics instead of host path rules for backslash names", async () => {
+  const stat = vi.fn(async (path: string) => {
+    if (path !== "/usr/bin/C:\\foo")
+      throw Object.assign(new Error(path), { code: "ENOENT" });
+    return { isFile: () => true } as Stats;
+  });
+  const access = vi.fn(async () => {});
+  expect(
+    await lookupExecutable(
+      "C:\\foo",
+      () => "/",
+      { PATH: "/usr/bin" },
+      { platform: "linux", stat, access },
+    ),
+  ).toEqual({ status: "found", path: "/usr/bin/C:\\foo" });
+});

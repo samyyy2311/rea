@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import { constants as fsConstants } from "node:fs";
 import { access as accessPath, stat as statPath } from "node:fs/promises";
-import { isAbsolute, sep } from "node:path";
+import { win32 } from "node:path";
 
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -72,13 +72,13 @@ export const lookupExecutable = async (
   let cwd: string | undefined;
   const readCwd = (): string => (cwd ??= workingDirectory());
   const located = (path: string): string =>
-    platform !== "win32" && isAbsolute(path)
+    platform !== "win32" && path.startsWith("/")
       ? absoluteCallerPath(path)
       : absoluteCallerPath(path, { cwd: readCwd() });
   const explicit =
-    isAbsolute(command) ||
-    command.includes("/") ||
-    (sep === "\\" && command.includes("\\"));
+    platform === "win32"
+      ? /[\\/]/u.test(command) || win32.parse(command).root !== ""
+      : command.includes("/");
   const deadline = fileDeadline(signal, timeoutMs);
   try {
     const checked: string[] = [];
@@ -197,21 +197,15 @@ function* searchCandidates(
     }
   | { readonly invalidExtension: string }
 > {
-  if (explicit) {
-    try {
-      yield { candidate: located(command), entry: command };
-    } catch (cause) {
-      yield { candidate: undefined, entry: command, unnamed: { cause } };
-    }
-    return;
-  }
   if (platform === "win32") {
-    let workingDirectory: string;
-    try {
-      workingDirectory = readCwd();
-    } catch (cause) {
-      yield { candidate: undefined, entry: "", unnamed: { cause } };
-      return;
+    let workingDirectory: string | undefined;
+    if (!win32.isAbsolute(command)) {
+      try {
+        workingDirectory = readCwd();
+      } catch (cause) {
+        yield { candidate: undefined, entry: "", unnamed: { cause } };
+        return;
+      }
     }
     const search = windowsPathCandidates(command, searchEnvironment, {
       cwd: workingDirectory,
@@ -221,6 +215,14 @@ function* searchCandidates(
       return;
     }
     for (const { path } of search.value) yield { candidate: path, entry: path };
+    return;
+  }
+  if (explicit) {
+    try {
+      yield { candidate: located(command), entry: command };
+    } catch (cause) {
+      yield { candidate: undefined, entry: command, unnamed: { cause } };
+    }
     return;
   }
   for (const { path, entry, unresolved } of posixPathCandidates(
