@@ -3656,6 +3656,46 @@ it("keeps the session usable after an oversized stream record is dropped", async
   });
 });
 
+it("accepts a MAX_MI_LINE_BYTES CRLF stream record when CR and LF split across stdout chunks", async () => {
+  const { manager, id } = await startedGdb((child, token, command) => {
+    if (command === "-gdb-set auto-load off") {
+      child.stdout.write(`${token}^done\n`);
+      return;
+    }
+    if (command === '-interpreter-exec console "exact-crlf"') {
+      const payload = "x".repeat(16 * 1024 * 1024 - 3);
+      child.stdout.write(`~"${payload}"\r`);
+      setImmediate(() => child.stdout.write(`\n${token}^done\n(gdb)\n`));
+      return;
+    }
+    if (command === '-interpreter-exec console "over-crlf"') {
+      const payload = "x".repeat(16 * 1024 * 1024 - 2);
+      child.stdout.write(`~"${payload}"\r`);
+      setImmediate(() => child.stdout.write(`\n${token}^done\n(gdb)\n`));
+      return;
+    }
+    child.stdout.write(token + '^error,msg="unmodeled request"\n');
+  });
+
+  const executed = await manager.execute(id, "exact-crlf");
+
+  expect(executed.ok).toBe(true);
+  if (executed.ok) {
+    expect(executed.value.result.mi).toMatch(/^\d+\^done$/);
+    expect(executed.value.result.output_limits).not.toContainEqual(
+      expect.objectContaining({ kind: "mi_line_bytes" }),
+    );
+  }
+  const over = await manager.execute(id, "over-crlf");
+  expect(over.ok).toBe(true);
+  if (over.ok) {
+    expect(over.value.result.output_limits).toContainEqual({
+      kind: "mi_line_bytes",
+      maximum: 16_777_216,
+    });
+  }
+});
+
 it("still stops the session for an oversized result record", async () => {
   const manager = await managerFor(
     responsiveProvider(`

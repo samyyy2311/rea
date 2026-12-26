@@ -1150,10 +1150,18 @@ export class RizinDebugSessionManager {
       operation: "start_rizin_debug_session",
       resources: this.#startupResources,
     });
-    if (!files.ok) return files;
-    return this.#sessions.retryCleanupFailures(
+    const sessions = await this.#sessions.retryCleanupFailures(
       (session) => session.published && !session.closeRequested,
     );
+    if (!files.ok && !sessions.ok)
+      return err(
+        analysisErrorWithCleanupFailure(
+          files.error,
+          sessions.error,
+          "start_rizin_debug_session",
+        ),
+      );
+    return !files.ok ? files : sessions;
   }
 
   async closeAll(): Promise<void> {

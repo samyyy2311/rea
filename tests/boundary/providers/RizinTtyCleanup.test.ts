@@ -189,6 +189,70 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "retries retained session cleanups even when startup-file cleanup retry still fails",
+  async () => {
+    const tty = await realpath(await rizinTestInferiorTty());
+    let opens = 0;
+    let closeCalls = 0;
+    let allowClose = false;
+    await instrumentDescriptor(tty, (handle, close) => {
+      if (++opens === 2)
+        vi.spyOn(handle, "close").mockImplementation(async () => {
+          closeCalls++;
+          if (!allowClose) throw new Error("TTY close denied");
+          await close();
+        });
+    });
+    const injected = createInjectedProcess();
+    let stops = 0;
+    let allowStop = false;
+    const manager = new RizinDebugSessionManager(
+      {},
+      {
+        platform: "linux",
+        spawnProcess: injected.spawnProcess,
+        stopProcess: async () => {
+          stops++;
+          if (!allowStop)
+            return {
+              status: "incomplete",
+              reason: "session stop pending",
+              inferior: { state: "unknown" },
+            };
+          injected.control.exit();
+          return { status: "stopped", inferior: { state: "none_observed" } };
+        },
+      },
+    );
+    onTestFinished(() => injected.control.exit());
+    const first = await manager.start({
+      path: "/fixture",
+      inferior_tty: tty,
+    });
+    if (!first.ok) throw first.error;
+    const closed = await manager.close(first.value.session_id);
+    expect(closed.ok).toBe(false);
+    expect(stops).toBe(1);
+    const second = await manager.start({
+      path: "/fixture",
+      inferior_tty: tty,
+    });
+    expect(second.ok).toBe(false);
+    expect(closeCalls).toBe(1);
+    const retried = await manager.retryCleanupFailures();
+    expect(retried.ok).toBe(false);
+    expect(closeCalls).toBe(2);
+    expect(stops).toBe(2);
+    allowClose = true;
+    allowStop = true;
+    expect((await manager.retryCleanupFailures()).ok).toBe(true);
+    expect(closeCalls).toBe(3);
+    expect(stops).toBe(3);
+    await manager.closeAll();
+  },
+);
+
 type Debugger = "rizin" | "gdb";
 
 const instrumentDescriptor = async (
